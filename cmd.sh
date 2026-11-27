@@ -660,7 +660,7 @@ kernelsu_family_menu() {
         show_header
         echo -e "${PURPLE}=== [KernelSU分支] ===${NC}"
         echo -e " 1)  7kimisu"
-        echo -e " 2)  SterSU"
+        echo -e " 2)  ApkeSU(已改名為SterSU）"
         echo -e " 3)  網頁版Ksu (KernelSU WebUI)"
         echo -e " 4)  KernelSU-Next"
         echo -e " 5)  Ksu越獄分支 (Ksu Jailbreak)"
@@ -685,7 +685,28 @@ kernelsu_family_menu() {
         case "$ksu_choice" in
             0|"") break ;;
             1) scan_and_install "$R/7kimisu/" ;;
-            2) scan_and_install "$R/SterSU/" ;;
+            2) 
+            while true; do
+            show_header
+            echo -e "${BLUE}>> SterSU 面具選單${NC}"
+            echo -e "  1) 進入標準版"
+            echo -e "  2) 進入原版ApkeSU"
+            echo -e "  0) 返回 KSU 選單"
+            echo "-------------------------------------"
+
+            echo -ne "請選擇："
+            read next_choice
+            next_choice=$(echo "$next_choice" | tr -d '\r\n\t ')
+
+            case "$next_choice" in
+                0|"") break ;;
+                1) scan_and_install "Root_Managers_All/KernelSU_Series/ApkeSU(已改名為SterSU)/" ;;
+                2) scan_and_install "Root_Managers_All/KernelSU_Series/ApkeSU(已改名為SterSU)/ApkeSU/" ;;
+                
+                *) echo -e "${RED}輸入錯誤！${NC}"; sleep 1 ;;
+            esac
+        done
+        ;;
             3) scan_and_install "$R/KernelSU WebUI/" ;;
             4)         
             while true; do
@@ -717,6 +738,9 @@ kernelsu_family_menu() {
             echo -e "${BLUE}>> BakaSU 面具選單${NC}"
             echo -e "  1) 進入標準版"
             echo -e "  2) 進入測試版"
+            echo -e "  3) 進入spoofed"
+            echo -e "  4) 進入原版ReSukiSU版"
+            echo -e "  5) 進入原版ReSukiSU版的Spoofed"
             echo -e "  0) 返回 KSU 選單"
             echo "-------------------------------------"
 
@@ -728,6 +752,9 @@ kernelsu_family_menu() {
                 0|"") break ;;
                 1) scan_and_install "Root_Managers_All/KernelSU_Series/BakaSU (ReSukiSU)/" ;;
                 2) scan_and_install "Root_Managers_All/KernelSU_Series/BakaSU (ReSukiSU)/beta/" ;;
+                3) scan_and_install "Root_Managers_All/KernelSU_Series/BakaSU (ReSukiSU)/spoofed/" ;;
+                4) scan_and_install "Root_Managers_All/KernelSU_Series/BakaSU (ReSukiSU)/ReSukiSU/" ;;
+                5) scan_and_install "Root_Managers_All/KernelSU_Series/BakaSU (ReSukiSU)/ReSukiSU(spoofed)/" ;;
                 *) echo -e "${RED}輸入錯誤！${NC}"; sleep 1 ;;
             esac
         done
@@ -2078,6 +2105,10 @@ install_one_root_module() {
     fi
 
     if ! unzip -l "$_zip" 2>/dev/null | grep -q 'module.prop'; then
+        if [ "${ONECLICK_AUTO:-0}" = "1" ]; then
+            echo -e "${RED}[略過] ZIP 內未找到 module.prop，一鍵模式不安裝非標準模組。${NC}"
+            return 1
+        fi
         echo -e "${YELLOW}[警告] ZIP 內未找到 module.prop，可能不是標準 Root 模組。${NC}"
         echo -n "仍要交給管理器嘗試安裝嗎？(y/N): "
         read _confirm
@@ -2085,9 +2116,11 @@ install_one_root_module() {
     fi
 
     echo -e "${YELLOW}[安全提醒] Root 模組可能執行具高權限的安裝腳本。只安裝你已確認來源可信的檔案。${NC}"
-    echo -n "確認安裝 $(basename "$_zip")？(y/N): "
-    read _confirm
-    case "$_confirm" in y|Y|yes|YES) ;; *) echo "已取消。"; return 1 ;; esac
+    if [ "${ONECLICK_AUTO:-0}" != "1" ]; then
+        echo -n "確認安裝 $(basename "$_zip")？(y/N): "
+        read _confirm
+        case "$_confirm" in y|Y|yes|YES) ;; *) echo "已取消。"; return 1 ;; esac
+    fi
 
     if ! root_run "mkdir -p /data/local/tmp && chmod 755 /data/local/tmp"; then
         echo -e "${RED}[失敗] 無法取得 Root 權限或建立暫存目錄。${NC}"
@@ -2118,10 +2151,56 @@ install_one_root_module() {
             ;;
     esac
 
-    echo -e "${CYAN}正在呼叫 ${_manager} 模組安裝程序...${NC}"
+        echo -e "${CYAN}正在呼叫 ${_manager} 模組安裝程序...${NC}"
     if root_run "$_cmd"; then
         echo -e "${GREEN}[已送出] 管理器已回報安裝命令成功。請查看管理器日誌，並依模組要求重新啟動。${NC}"
         _result=0
+        root_run "rm -f '$_install_tmp'" >/dev/null 2>&1
+
+        # 一鍵模式：不在此處詢問重啟，由批次流程統一處理
+        [ "${ONECLICK_AUTO:-0}" = "1" ] && return 0
+
+        echo ""
+        echo -n "是否立即重啟設備以使模組生效？(y/N): "
+        read _reboot_choice
+        case "$(echo "$_reboot_choice" | tr -d '\r\n\t ')" in
+            y|Y|yes|YES)
+                _rb_sec=5
+                _rb_cancel=0
+                _rb_old_tty=$(stty -g 2>/dev/null)
+                # 設定非阻塞模式：每 1 秒（10 個 0.1 秒）檢查一次按鍵
+                [ -n "$_rb_old_tty" ] && stty -icanon -echo min 0 time 10 2>/dev/null
+
+                while [ "$_rb_sec" -gt 0 ]; do
+                    printf "\r${YELLOW}將於 %d 秒後重啟設備（按任意鍵立即取消）... ${NC}" "$_rb_sec"
+                    if [ -n "$_rb_old_tty" ]; then
+                        _rb_key=$(dd bs=1 count=1 2>/dev/null)
+                        if [ -n "$_rb_key" ]; then
+                            _rb_cancel=1
+                            break
+                        fi
+                    else
+                        sleep 1
+                    fi
+                    _rb_sec=$((_rb_sec - 1))
+                done
+
+                # 恢復終端機原始輸入狀態（極重要，否則後續選單按鍵會異常）
+                [ -n "$_rb_old_tty" ] && stty "$_rb_old_tty" 2>/dev/null
+                echo ""
+
+                if [ "$_rb_cancel" -eq 1 ]; then
+                    echo -e "${GREEN}[已取消] 偵測到按鍵，已中止重啟！${NC}"
+                else
+                    echo -e "${RED}倒數結束，正在重啟設備...${NC}"
+                    root_run "svc power reboot || reboot"
+                fi
+                ;;
+            *)
+                echo -e "${CYAN}已取消重啟，你可以稍後手動重啟。${NC}"
+                ;;
+        esac
+        return "$_result"
     else
         echo -e "${RED}[失敗] 管理器安裝命令失敗。APatch 的 CLI 安裝在部分裝置可能遇到相容性問題，請改用 APatch 管理器檢查日誌。${NC}"
         _result=1
@@ -2129,6 +2208,258 @@ install_one_root_module() {
 
     root_run "rm -f '$_install_tmp'" >/dev/null 2>&1
     return "$_result"
+
+}
+
+# =================================================================
+# 一鍵過環境配置（三種方案）
+# 目錄：Magisk_Ksu_Modules/One-click environment check/<方案資料夾>/
+# 規則：
+#   1) 名稱以 "zygisk Next" 開頭的 ZIP 一定第一個安裝（HMA-OSS 依賴它）
+#   2) Auto_Disable_ADB 模組僅在 OnePlus / OPPO / vivo / iQOO 設備上安裝
+#   3) 其餘 ZIP 依檔名排序安裝；資料夾內的 APK 在模組之後安裝
+#   4) 全程免逐個確認，結束後統一詢問一次是否重啟
+# =================================================================
+ONECLICK_PARENT="Magisk_Ksu_Modules/One-click environment check"
+ONECLICK_AUTO=0
+
+# 在父目錄下以「名稱前綴」找資料夾（忽略大小寫，容錯全形/半形括號）
+oneclick_find_dir() {
+    local _parent="$1" _prefix="$2" _d _name _low
+    [ -d "$_parent" ] || return 1
+    for _d in "$_parent"/*/; do
+        [ -d "$_d" ] || continue
+        _name=$(basename "$_d")
+        _low=$(printf '%s' "$_name" | tr 'A-Z' 'a-z')
+        case "$_low" in
+            "$_prefix"*) printf '%s' "${_d%/}"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# 判斷是否為 OnePlus / OPPO / vivo / iQOO 設備（iQOO 的製造商為 vivo）
+oneclick_is_bbk_device() {
+    local _p _v _all=""
+    for _p in ro.product.manufacturer ro.product.brand \
+              ro.product.vendor.manufacturer ro.product.vendor.brand \
+              ro.product.odm.brand ro.product.system.brand; do
+        _v=$(getprop "$_p" 2>/dev/null)
+        [ -n "$_v" ] && _all="$_all $_v"
+    done
+    ONECLICK_DEV_INFO="$(getprop ro.product.manufacturer 2>/dev/null) / $(getprop ro.product.brand 2>/dev/null)"
+    _all=$(printf '%s' "$_all" | tr 'A-Z' 'a-z')
+    case "$_all" in
+        *oneplus*|*oppo*|*vivo*|*iqoo*) return 0 ;;
+    esac
+    return 1
+}
+
+# 統一重啟詢問（倒數期間按任意鍵可取消）
+oneclick_reboot_prompt() {
+    local _ans _sec=5 _cancel=0 _old _key
+    echo ""
+    echo -n "是否立即重啟設備以使模組生效？(y/N): "
+    read _ans
+    case "$(echo "$_ans" | tr -d '\r\n\t ')" in
+        y|Y|yes|YES) ;;
+        *) echo -e "${CYAN}已取消重啟，你可以稍後手動重啟。${NC}"; return 0 ;;
+    esac
+    _old=$(stty -g 2>/dev/null)
+    [ -n "$_old" ] && stty -icanon -echo min 0 time 10 2>/dev/null
+    while [ "$_sec" -gt 0 ]; do
+        printf "\r${YELLOW}將於 %d 秒後重啟設備（按任意鍵立即取消）... ${NC}" "$_sec"
+        if [ -n "$_old" ]; then
+            _key=$(dd bs=1 count=1 2>/dev/null)
+            if [ -n "$_key" ]; then _cancel=1; break; fi
+        else
+            sleep 1
+        fi
+        _sec=$((_sec - 1))
+    done
+    [ -n "$_old" ] && stty "$_old" 2>/dev/null
+    echo ""
+    if [ "$_cancel" -eq 1 ]; then
+        echo -e "${GREEN}[已取消] 偵測到按鍵，已中止重啟！${NC}"
+    else
+        echo -e "${RED}倒數結束，正在重啟設備...${NC}"
+        root_run "svc power reboot || reboot"
+    fi
+}
+
+# 執行單一方案：$1=顯示名稱  $2=資料夾名稱前綴（小寫）
+oneclick_env_install() {
+    local _title="$1" _prefix="$2"
+    local _parent _dir _plan _others _apks _f _bn _norm _low _zyg="" _adb=""
+    local _total=0 _n=0 _ok=0 _fail=0 _aborted=0 _apk_ok=0 _apk_fail=0 _adb_skip=0 _confirm
+
+    show_header
+    echo -e "${PURPLE}=== 一鍵過環境：${_title} ===${NC}"
+
+    # Root 與管理器檢查
+    ensure_root_manager || { echo -n "按任意鍵返回..."; pause_key; return 1; }
+    if ! root_run "id -u" >/dev/null 2>&1; then
+        echo -e "${RED}[錯誤] 無法取得 Root 權限，請先在 Root 管理器中授權本終端。${NC}"
+        echo -n "按任意鍵返回..."; pause_key; return 1
+    fi
+    echo -e "${CYAN}使用管理器：$(root_manager_label)${NC}"
+
+    # 定位方案資料夾
+    _parent="$BASE_DIR/$ONECLICK_PARENT"
+    _dir=$(oneclick_find_dir "$_parent" "$_prefix")
+    if [ -z "$_dir" ] || [ ! -d "$_dir" ]; then
+        echo -e "${RED}[錯誤] 找不到方案資料夾（名稱開頭：${_prefix}）。${NC}"
+        echo -e "預期位置: $_parent"
+        echo -n "按任意鍵返回..."; pause_key; return 1
+    fi
+    echo -e "方案目錄：${YELLOW}$_dir${NC}"
+
+    _plan="$TEMP_DIR/root_arsenal_oneclick_plan_$$.txt"
+    _others="$TEMP_DIR/root_arsenal_oneclick_others_$$.txt"
+    _apks="$TEMP_DIR/root_arsenal_oneclick_apks_$$.txt"
+    : > "$_plan"; : > "$_others"
+
+    # 分類 ZIP：zygisk Next / ADB 關閉模組 / 其他
+    find "$_dir" -maxdepth 1 -type f -iname '*.zip' 2>/dev/null | sort > "$_plan.all"
+    while IFS= read -r _f; do
+        _bn=$(basename "$_f")
+        _low=$(printf '%s' "$_bn" | tr 'A-Z' 'a-z')
+        _norm=$(printf '%s' "$_low" | tr -d ' _-')
+        case "$_norm" in
+            zygisknext*)
+                if [ -z "$_zyg" ]; then
+                    _zyg="$_f"
+                else
+                    echo -e "${YELLOW}[略過] 重複的 Zygisk Next 套件：$_bn${NC}"
+                fi
+                continue
+                ;;
+        esac
+        case "$_low" in
+            *auto_disable_adb*) _adb="$_f"; continue ;;
+        esac
+        printf '%s\n' "$_f" >> "$_others"
+    done < "$_plan.all"
+    rm -f "$_plan.all"
+
+    if [ -z "$_zyg" ]; then
+        echo -e "${RED}[錯誤] 方案資料夾內找不到「zygisk Next」模組，已中止。${NC}"
+        echo -e "${YELLOW}（缺少它的話，後續 HMA-OSS 安裝會報錯。）${NC}"
+        rm -f "$_plan" "$_others"
+        echo -n "按任意鍵返回..."; pause_key; return 1
+    fi
+
+    # 組合安裝順序：Zygisk Next → 其他模組 → ADB 關閉模組（僅限指定品牌）
+    printf '%s\n' "$_zyg" >> "$_plan"
+    cat "$_others" >> "$_plan"
+    if [ -n "$_adb" ]; then
+        if oneclick_is_bbk_device; then
+            printf '%s\n' "$_adb" >> "$_plan"
+            echo -e "${CYAN}[設備偵測] ${ONECLICK_DEV_INFO}：屬於 OnePlus/OPPO/vivo/iQOO，將安裝 ADB 關閉模組。${NC}"
+        else
+            _adb_skip=1
+            echo -e "${YELLOW}[設備偵測] ${ONECLICK_DEV_INFO}：非 OnePlus/OPPO/vivo/iQOO，不刷寫 $(basename "$_adb")。${NC}"
+        fi
+    fi
+
+    find "$_dir" -maxdepth 1 -type f -iname '*.apk' 2>/dev/null | sort > "$_apks"
+    _total=$(wc -l < "$_plan" | tr -d ' ')
+    _apk_total=$(wc -l < "$_apks" | tr -d ' ')
+
+    echo ""
+    echo -e "${CYAN}安裝順序（共 $_total 個模組，$_apk_total 個 APK）：${NC}"
+    _n=0
+    while IFS= read -r _f; do
+        _n=$((_n + 1))
+        if [ "$_n" -eq 1 ]; then
+            echo -e "  ${GREEN}$_n.${NC} $(basename "$_f") ${YELLOW}← 必須第一個${NC}"
+        else
+            echo -e "  ${GREEN}$_n.${NC} $(basename "$_f")"
+        fi
+    done < "$_plan"
+    while IFS= read -r _f; do
+        echo -e "  ${CYAN}APK${NC} $(basename "$_f")"
+    done < "$_apks"
+
+    echo ""
+    echo -e "${YELLOW}[安全提醒] Root 模組會以高權限執行安裝腳本，請確認資料夾內容可信。${NC}"
+    echo -n "確認開始一鍵安裝？(y/N): "
+    read _confirm
+    case "$(echo "$_confirm" | tr -d '\r\n\t ')" in
+        y|Y|yes|YES) ;;
+        *) echo "已取消。"; rm -f "$_plan" "$_others" "$_apks"; echo -n "按任意鍵返回..."; pause_key; return 0 ;;
+    esac
+
+    # 依序安裝模組（免互動）
+    ONECLICK_AUTO=1
+    _n=0
+    while IFS= read -r _f; do
+        _n=$((_n + 1))
+        echo ""
+        echo -e "${YELLOW}[$_n/$_total] $(basename "$_f")${NC}"
+        if install_one_root_module "$_f" "$ROOT_MGR" </dev/null; then
+            _ok=$((_ok + 1))
+        else
+            _fail=$((_fail + 1))
+            if [ "$_n" -eq 1 ]; then
+                echo -e "${RED}[中止] Zygisk Next 安裝失敗，後續模組（如 HMA-OSS）會報錯，已停止。${NC}"
+                _aborted=1
+                break
+            fi
+        fi
+    done < "$_plan"
+    ONECLICK_AUTO=0
+
+    # 模組之後安裝 APK
+    if [ "$_aborted" -eq 0 ]; then
+        while IFS= read -r _f; do
+            if install_one_apk "$_f" </dev/null; then
+                _apk_ok=$((_apk_ok + 1))
+            else
+                _apk_fail=$((_apk_fail + 1))
+            fi
+        done < "$_apks"
+    fi
+
+    rm -f "$_plan" "$_others" "$_apks"
+
+    echo ""
+    echo "-------------------------------------------------"
+    echo -e "模組：成功 ${GREEN}$_ok${NC} 個，失敗 ${RED}$_fail${NC} 個"
+    [ "$_apk_total" -gt 0 ] 2>/dev/null && echo -e "APK ：成功 ${GREEN}$_apk_ok${NC} 個，失敗 ${RED}$_apk_fail${NC} 個"
+    [ "$_adb_skip" -eq 1 ] && echo -e "${YELLOW}已依設備品牌略過 ADB 關閉模組。${NC}"
+    echo "-------------------------------------------------"
+
+    [ "$_ok" -gt 0 ] && oneclick_reboot_prompt
+    echo -n "按任意鍵返回..."
+    pause_key
+    return 0
+}
+
+oneclick_env_menu() {
+    local _oc_choice
+    while true; do
+        show_header
+        echo -e "${PURPLE}=== 一鍵過環境配置 ===${NC}"
+        echo -e "方案庫：${YELLOW}$BASE_DIR/$ONECLICK_PARENT${NC}"
+        echo -e "${CYAN}順序：zygisk Next 先裝 → 其餘模組 → ADB 關閉模組（僅一加/OPPO/vivo/iQOO）${NC}"
+        echo ""
+        echo " 1) 遊戲版   (game version, LKM)"
+        echo " 2) 搞機版   (Get the machine version, LKM)"
+        echo " 3) GKI 通用 (KernelSU branch GKI2.0 general, GKI)"
+        echo " 0) 返回上級選單"
+        echo "-------------------------------------------------"
+        echo -n "請選擇 (0-3): "
+        read _oc_choice
+        _oc_choice=$(echo "$_oc_choice" | tr -d '\r\n\t ')
+        case "$_oc_choice" in
+            0|"") break ;;
+            1) oneclick_env_install "遊戲版" "game version" ;;
+            2) oneclick_env_install "搞機版" "get the machine version" ;;
+            3) oneclick_env_install "GKI 通用" "kernelsu branch gki2.0" ;;
+            *) echo -e "${RED}輸入錯誤！${NC}"; sleep 1 ;;
+        esac
+    done
 }
 
 root_module_install_center() {
@@ -2144,9 +2475,10 @@ root_module_install_center() {
         echo " 2) 掃描整個模組庫（含所有子資料夾）"
         echo " 3) 自訂路徑（輸入資料夾，或直接輸入單一 ZIP / APK）"
         echo " 4) 指定 / 切換 Root 管理器"
+        echo " 5) 一鍵過環境配置（遊戲版 / 搞機版 / GKI通用）"
         echo " 0) 返回主選單"
         echo "-------------------------------------------------"
-        echo -n "請選擇 (0-4): "
+        echo -n "請選擇 (0-5): "
         read _mc_choice
         _mc_choice=$(echo "$_mc_choice" | tr -d '\r\n\t ')
 
@@ -2179,6 +2511,7 @@ root_module_install_center() {
                 fi
                 ;;
             4) choose_root_manager && echo -e "${GREEN}已設定：$(root_manager_label)${NC}"; sleep 1 ;;
+            5) oneclick_env_menu ;;
             *) echo -e "${RED}輸入錯誤！${NC}"; sleep 1 ;;
         esac
     done
@@ -2435,18 +2768,19 @@ while true; do
     echo -e " 3)  保命區：高通 / 天璣字庫與基帶還原小抄"
     echo -e " 4) 保命區：一鍵自動識別 CPU 並備份基帶字庫"
     echo -e "${YELLOW}[  系統增強與檢測軟體區 ]${NC}"
-    echo -e " 5)  進入：手機常用工具組 (Android_Phone_Utilities)"
-    echo -e " 6)  進入：環境檢測工具 (Environment_Check_Apps)"
-    echo -e "${YELLOW}[  Ciallo～(∠・ω< )⌒★ ]${NC}"
-    echo -e " 7)  修改SEL狀態"
-    echo -e " 8)  進入Root面具(阿爾法/SK/KSU/AP)"
-    echo -e " 9) Root 模組安裝中心 (KernelSU / APatch / Magisk)"
-    echo -e " 10)  進入Root_Tools_Pack（ROOT工具）"
-    echo -e " 11) 綜合安全檢測（Inte.ko + 遠控病毒）"
-    echo -e " 12) shell腳本混淆"
-    echo -e " 13) 安全退出工具箱"
+    echo -e " 5)  進入：環境檢測工具 (Environment_Check_Apps)"
+    echo -e " 6)  進入：手機工具 (AIDA64 / DevCheck)"
+    echo -e " 7)  進入：手機視角傳電腦軟件 (OSLink 等)"
+    echo -e "${YELLOW}[  ROOT專區 ]${NC}"
+    echo -e " 8)  修改SEL狀態"
+    echo -e " 9)  進入Root面具(阿爾法/SK/KSU/AP)"
+    echo -e " 10) Root 模組安裝中心 (KernelSU / APatch / Magisk)"
+    echo -e " 11)  進入Root_Tools_Pack（ROOT工具）"
+    echo -e " 12) 綜合安全檢測（Inte.ko + 遠控病毒）"
+    echo -e " 13) shell腳本混淆"
+    echo -e " 14) 安全退出工具箱"
     echo "-------------------------------------------------"
-    echo -n "請輸入數字 (1-13): "
+    echo -n "請輸入數字 (1-14): "
     read main_choice
 
     main_choice=$(echo "$main_choice" | tr -d '\r\n\t ')
@@ -2627,15 +2961,16 @@ echo -n "按任意鍵返回..."
 pause_key
 ;;
            4) backup_baseband;;
-           5) scan_and_install "Android_Phone_Utilities/" ;;
-           6) scan_and_install "Environment_Check_Apps/" ;;
-           7) selinux_manage_menu ;;
-           8) root_mask_menu ;;
-           9) root_module_install_center ;;
-          10) root_tools_pack_menu ;;
-          11) run_security_scans ;;
-          12) shell_obfuscation;;
-          13) echo "已推出"; exit 0 ;;
+           5) scan_and_install "Environment_Check_Apps/" ;;
+           6) scan_and_install "Android_Phone_Utilities/" ;;
+           7) scan_and_install "Android_Phone_Utilities/手機視角傳電腦軟件/" ;;
+           8) selinux_manage_menu ;;
+           9) root_mask_menu ;;
+          10) root_module_install_center ;;
+          11) root_tools_pack_menu ;;
+          12) run_security_scans ;;
+          13) shell_obfuscation;;
+          14) echo "已推出"; exit 0 ;;
 *) echo -e "${RED}無效輸入！您的輸入為: [$main_choice]${NC}" ; sleep 1.5 ;;
 esac
 done
