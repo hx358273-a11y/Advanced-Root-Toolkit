@@ -675,10 +675,11 @@ kernelsu_family_menu() {
         echo -e " 14) MilkSU"
         echo -e " 15) MapleSU"
         echo -e " 16) YukiSU"
-        echo -e " 17) 直達 KernelSU 基礎主目錄"
+        echo -e " 17) kaixinsu"
+        echo -e " 18) 直達 KernelSU 基礎主目錄"
         echo -e " 0)  返回上級選單"
         echo "-------------------------------------------------"
-        echo -n "請輸入編號 (0-17): "
+        echo -n "請輸入編號 (0-18): "
         read ksu_choice
         ksu_choice=$(echo "$ksu_choice" | tr -d '\r\n\t ')
 
@@ -833,7 +834,8 @@ kernelsu_family_menu() {
             esac
         done
         ;;
-            17) scan_and_install "$R/" ;;
+            17) scan_and_install "$R/kaixinsu" ;;
+            18) scan_and_install "$R/" ;;
             *) echo -e "${RED}輸入錯誤！${NC}"; sleep 1 ;;
         esac
     done
@@ -2083,6 +2085,46 @@ detect_root_manager() {
     fi
 }
 
+# ZIP 完整性檢查
+# 回傳值：0 = 完整通過
+#         1 = 確定損壞（檔頭錯誤 / 中央目錄讀不出來 / 資料 CRC 錯誤）
+#         2 = 結構正常，但本機 unzip 不支援其中某些壓縮方式（如 xz），無法完整測試
+# 注意：Info-ZIP unzip 6.0 不支援 xz（method 95）；遇到時 unzip -t 會回傳非 0，
+#       但那不代表檔案損壞，所以不能只靠 unzip -t 的回傳值判斷。
+check_module_zip() {
+    _cz_zip="$1"
+    _cz_log="$TEMP_DIR/root_arsenal_zipcheck_$$.log"
+
+    # 1) 檔頭必須是 PK
+    _cz_magic=$(dd if="$_cz_zip" bs=2 count=1 2>/dev/null)
+    if [ "$_cz_magic" != "PK" ]; then
+        rm -f "$_cz_log"
+        return 1
+    fi
+
+    # 2) 完整測試，通過就直接放行
+    if unzip -t "$_cz_zip" >"$_cz_log" 2>&1; then
+        rm -f "$_cz_log"
+        return 0
+    fi
+
+    # 3) 中央目錄讀不出來 = 檔案被截斷或真的壞了
+    if ! unzip -l "$_cz_zip" >/dev/null 2>&1; then
+        rm -f "$_cz_log"
+        return 1
+    fi
+
+    # 4) 輸出中有明確的資料損壞訊息 = 真的壞了
+    if grep -qiE 'bad crc|crc error|corrupt|unexpected end|premature|invalid compressed' "$_cz_log" 2>/dev/null; then
+        rm -f "$_cz_log"
+        return 1
+    fi
+
+    # 5) 其餘情況：結構正常但有不支援的壓縮方式，交給 Root 管理器處理
+    rm -f "$_cz_log"
+    return 2
+}
+
 install_one_root_module() {
     _zip="$1"
     _manager="$2"
@@ -2099,10 +2141,18 @@ install_one_root_module() {
     fi
 
     echo -e "${CYAN}正在檢查 ZIP 完整性...${NC}"
-    if ! unzip -t "$_zip" >/dev/null 2>&1; then
-        echo -e "${RED}[失敗] ZIP 壓縮包損壞或格式不正確。${NC}"
-        return 1
-    fi
+    check_module_zip "$_zip"
+    case $? in
+        0) ;;
+        2)
+            echo -e "${YELLOW}[提示] 此 ZIP 含有本機 unzip 無法解壓測試的壓縮方式（例如 xz，LSPosed 2.x 即是）。${NC}"
+            echo -e "${YELLOW}       壓縮包結構與檔頭正常，不是損壞；將交給 Root 管理器自行解壓並驗證。${NC}"
+            ;;
+        *)
+            echo -e "${RED}[失敗] ZIP 壓縮包損壞或格式不正確。${NC}"
+            return 1
+            ;;
+    esac
 
     if ! unzip -l "$_zip" 2>/dev/null | grep -q 'module.prop'; then
         if [ "${ONECLICK_AUTO:-0}" = "1" ]; then
